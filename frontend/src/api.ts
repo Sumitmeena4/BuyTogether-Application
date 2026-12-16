@@ -7,12 +7,13 @@ import type {
 } from "./types";
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8080/api",
+  baseURL: import.meta.env.VITE_API_BASE_URL
+    ?? "/api",
   headers: { "Content-Type": "application/json" },
   timeout: 100_000,
 });
 
-export const buyTogetherApi = {
+export const stockarApi = {
   listGroups: async () => (await api.get<GroupSummary[]>("/groups")).data,
   createGroup: async (name: string) =>
     (await api.post<GroupSummary>("/groups", { name })).data,
@@ -34,6 +35,9 @@ export const buyTogetherApi = {
 
 export function errorMessage(error: unknown): string {
   if (axios.isAxiosError<{ message?: string }>(error)) {
+    if (!error.response) {
+      return "Cannot reach the StocKar server. Confirm that the backend is running and refresh the page.";
+    }
     return error.response?.data?.message ?? error.message;
   }
   return error instanceof Error ? error.message : "Something went wrong.";

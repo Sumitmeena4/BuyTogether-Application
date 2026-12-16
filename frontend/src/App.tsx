@@ -13,11 +13,13 @@ import {
   Plus,
   ShoppingBasket,
   Sparkles,
+  LayoutGrid,
+  ListChecks,
   Trash2,
   WandSparkles,
   X,
 } from "lucide-react";
-import { buyTogetherApi, errorMessage } from "./api";
+import { stockarApi, errorMessage } from "./api";
 import type { GroupSummary, OrderItem, ShoppingGroup, ShoppingRequest } from "./types";
 
 const demoConversation = `Rahul: I need 3 blue pens for the workshop.
@@ -27,7 +29,7 @@ Neha: I'll need one spiral notebook.
 Rahul: Also get me one black marker.
 Aman: Actually make that two black markers for me.`;
 
-type View = "dashboard" | "workspace";
+type View = "dashboard" | "create" | "workspace";
 
 function App() {
   const [groups, setGroups] = useState<GroupSummary[]>([]);
@@ -46,7 +48,7 @@ function App() {
 
   const refreshGroups = async () => {
     try {
-      setGroups(await buyTogetherApi.listGroups());
+      setGroups(await stockarApi.listGroups());
     } catch (loadError) {
       setError(`Could not load shopping groups: ${errorMessage(loadError)}`);
     }
@@ -68,7 +70,7 @@ function App() {
     setLoading(true);
     setError("");
     try {
-      setGroup(await buyTogetherApi.getGroup(id));
+      setGroup(await stockarApi.getGroup(id));
       setConversation("");
       setView("workspace");
     } catch (loadError) {
@@ -84,7 +86,7 @@ function App() {
     setLoading(true);
     setError("");
     try {
-      const created = await buyTogetherApi.createGroup(name.trim());
+      const created = await stockarApi.createGroup(name.trim());
       setName("");
       await refreshGroups();
       await openGroup(created.id);
@@ -102,7 +104,7 @@ function App() {
     setError("");
     setNotice("");
     try {
-      const result = await buyTogetherApi.analyze(group.id, conversation);
+      const result = await stockarApi.analyze(group.id, conversation);
       setGroup(result.group);
       setNotice(`Gemma found ${result.requestCount} requests and Java created ${result.productCount} products.`);
       await refreshGroups();
@@ -113,13 +115,23 @@ function App() {
     }
   };
 
-  const updateGroup = (nextGroup: ShoppingGroup) => setGroup(nextGroup);
+  const updateGroup = (
+    groupId: string,
+    update: (current: ShoppingGroup) => ShoppingGroup,
+  ) => {
+    setGroup((current) => current?.id === groupId ? update(current) : current);
+  };
 
   const deleteItem = async (itemId: string) => {
     if (!group) return;
+    const item = group.items.find((current) => current.id === itemId);
+    if (!item || !window.confirm(`Delete ${item.name} from this shared order?`)) return;
     try {
-      await buyTogetherApi.deleteItem(itemId);
-      updateGroup({ ...group, items: group.items.filter((item) => item.id !== itemId) });
+      await stockarApi.deleteItem(itemId);
+      updateGroup(group.id, (current) => ({
+        ...current,
+        items: current.items.filter((currentItem) => currentItem.id !== itemId),
+      }));
       await refreshGroups();
     } catch (deleteError) {
       setError(errorMessage(deleteError));
@@ -129,11 +141,14 @@ function App() {
   const changeStatus = async (item: OrderItem) => {
     if (!group) return;
     try {
-      const updated = await buyTogetherApi.updateStatus(
+      const updated = await stockarApi.updateStatus(
         item.id,
         item.status === "COMPLETED" ? "OPEN" : "COMPLETED",
       );
-      updateGroup({ ...group, items: group.items.map((current) => current.id === item.id ? updated : current) });
+      updateGroup(group.id, (current) => ({
+        ...current,
+        items: current.items.map((currentItem) => currentItem.id === item.id ? updated : currentItem),
+      }));
       await refreshGroups();
     } catch (statusError) {
       setError(errorMessage(statusError));
@@ -151,13 +166,16 @@ function App() {
       return false;
     }
     try {
-      const updated = await buyTogetherApi.updateItem({
+      const updated = await stockarApi.updateItem({
         ...item,
         name: nextName.trim(),
         totalQuantity: nextQuantity,
         unit: nextUnit.trim(),
       });
-      updateGroup({ ...group, items: group.items.map((current) => current.id === item.id ? updated : current) });
+      updateGroup(group.id, (current) => ({
+        ...current,
+        items: current.items.map((currentItem) => currentItem.id === item.id ? updated : currentItem),
+      }));
       setEditingItem(null);
       return true;
     } catch (updateError) {
@@ -169,8 +187,11 @@ function App() {
   const addItem = async (itemName: string, quantity: number, unit: string) => {
     if (!group) return;
     try {
-      const added = await buyTogetherApi.addItem(group.id, itemName, quantity, unit);
-      updateGroup({ ...group, items: [...group.items, added].sort((a, b) => a.name.localeCompare(b.name)) });
+      const added = await stockarApi.addItem(group.id, itemName, quantity, unit);
+      updateGroup(group.id, (current) => ({
+        ...current,
+        items: [...current.items, added].sort((a, b) => a.name.localeCompare(b.name)),
+      }));
       setAddOpen(false);
       await refreshGroups();
     } catch (addError) {
@@ -186,23 +207,35 @@ function App() {
     void refreshGroups();
   };
 
+  const openCreate = () => {
+    setError("");
+    setNotice("");
+    setView("create");
+  };
+
   return (
     <div className="min-h-screen bg-[#f7f8f6] text-slate-900">
-      <header className="border-b border-slate-200 bg-white">
+      <header className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-[1200px] items-center justify-between px-5 py-3 sm:px-8">
-          <button onClick={goHome} className="flex items-center gap-3 text-left" aria-label="BuyTogether dashboard">
+          <button onClick={goHome} className="flex items-center gap-3 text-left" aria-label="StocKar dashboard">
             <span className="grid h-9 w-9 place-items-center rounded-xl bg-emerald-700 text-white">
               <ShoppingBasket size={21} strokeWidth={2.4} />
             </span>
-            <span className="text-base font-bold tracking-tight">BuyTogether</span>
+            <span className="text-base font-bold tracking-tight">StocKar</span>
           </button>
-          <div className="flex items-center gap-3">
+          <nav className="flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1" aria-label="Primary navigation">
+            <button onClick={goHome} className={view === "dashboard" ? "nav-link active" : "nav-link"}>
+              <LayoutGrid size={15} /><span className="hidden sm:inline">Groups</span>
+            </button>
+            <button onClick={openCreate} className={view === "create" ? "nav-link active" : "nav-link"}>
+              <Plus size={15} /><span className="hidden sm:inline">Create</span>
+            </button>
             {view === "workspace" && (
-              <button onClick={goHome} className="button-quiet">
-                <ArrowLeft size={16} /> <span className="hidden sm:inline">All groups</span>
+              <button onClick={goHome} className="nav-link active">
+                <ListChecks size={15} /><span className="hidden sm:inline">Store check</span>
               </button>
             )}
-          </div>
+          </nav>
         </div>
       </header>
 
@@ -222,11 +255,16 @@ function App() {
         {view === "dashboard" ? (
           <Dashboard
             groups={groups}
+            onCreatePage={openCreate}
+            onOpen={openGroup}
+          />
+        ) : view === "create" ? (
+          <CreateGroupPage
             name={name}
             loading={loading}
             onNameChange={setName}
             onCreate={createGroup}
-            onOpen={openGroup}
+            onCancel={goHome}
           />
         ) : group ? (
           <Workspace
@@ -257,7 +295,7 @@ function App() {
         )}
       </main>
       <footer className="mx-auto flex max-w-[1200px] flex-col gap-2 px-5 pb-6 text-xs text-slate-500 sm:flex-row sm:justify-between sm:px-8">
-        <span>BuyTogether · Shared shopping, made clear.</span>
+        <span>StocKar · Shared shopping, made clear.</span>
         <span>Group chat → structured requests → shared order</span>
       </footer>
     </div>
@@ -266,83 +304,128 @@ function App() {
 
 type DashboardProps = {
   groups: GroupSummary[];
-  name: string;
-  loading: boolean;
-  onNameChange: (name: string) => void;
-  onCreate: (event: React.FormEvent<HTMLFormElement>) => void;
+  onCreatePage: () => void;
   onOpen: (id: string) => void;
 };
 
-function Dashboard({ groups, name, loading, onNameChange, onCreate, onOpen }: DashboardProps) {
-  const [showCreate, setShowCreate] = useState(false);
+function Dashboard({ groups, onCreatePage, onOpen }: DashboardProps) {
+  const [search, setSearch] = useState("");
+  const filteredGroups = groups.filter((group) =>
+    group.name.toLowerCase().includes(search.trim().toLowerCase()),
+  );
+  const itemCount = groups.reduce((total, group) => total + group.itemCount, 0);
+
   return (
     <div className="animate-in">
       <section aria-labelledby="groups-title">
-        <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div className="dashboard-hero mb-6">
           <div>
             <p className="eyebrow">Your workspace</p>
-            <h1 id="groups-title" className="mt-1 text-2xl font-bold tracking-tight sm:text-[28px]">Your shopping groups</h1>
-            <p className="mt-2 text-sm text-slate-600">Paste your group chat. Turn everyone's requests into one shared order.</p>
+            <h1 id="groups-title" className="mt-2 text-3xl font-bold tracking-tight sm:text-[36px]">Shopping groups</h1>
+            <p className="mt-2 max-w-xl text-sm leading-6 text-slate-600">Organize shared requests and keep every store run easy to check.</p>
           </div>
-          <button type="button" onClick={() => setShowCreate((visible) => !visible)} className="button-primary">
-            {showCreate ? <X size={16} /> : <Plus size={16} />}
-            {showCreate ? "Cancel" : "New group"}
+          <button type="button" onClick={onCreatePage} className="button-primary hero-action">
+            <Plus size={17} /> New group
           </button>
         </div>
 
-        {showCreate && (
-          <form onSubmit={onCreate} className="mb-5 flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-end">
-            <div className="flex-1">
-              <label className="block text-xs font-semibold text-slate-600" htmlFor="group-name">Group name</label>
-              <input
-                id="group-name"
-                value={name}
-                onChange={(event) => onNameChange(event.target.value)}
-                placeholder="e.g. Workshop supplies"
-                maxLength={120}
-                className="field mt-1.5"
-                required
-                autoFocus
-              />
-            </div>
-            <button type="submit" disabled={loading || !name.trim()} className="button-primary justify-center sm:min-w-36">
-              {loading ? <LoaderCircle className="animate-spin" size={16} /> : <Plus size={16} />}
-              Create group
-            </button>
-          </form>
-        )}
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex gap-2">
+            <span className="stat-pill"><ListChecks size={15} /><strong>{groups.length}</strong> groups</span>
+            <span className="stat-pill"><ShoppingBasket size={15} /><strong>{itemCount}</strong> items</span>
+          </div>
+          {groups.length > 0 && (
+            <input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              className="field sm:max-w-xs"
+              placeholder="Search groups"
+              aria-label="Search groups"
+            />
+          )}
+        </div>
 
-        {groups.length ? (
-          <div className="grid gap-3 md:grid-cols-2">
-            {groups.map((item) => (
+        {filteredGroups.length ? (
+          <div className="grid gap-4 md:grid-cols-2">
+            {filteredGroups.map((item) => (
               <button key={item.id} onClick={() => onOpen(item.id)} className="group-card text-left">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <h2 className="truncate text-base font-semibold">{item.name}</h2>
-                    <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
-                      <span className="inline-flex items-center gap-1.5"><ClipboardList size={14} />{item.itemCount} {item.itemCount === 1 ? "product" : "products"}</span>
-                      <span aria-hidden="true" className="text-slate-300">·</span>
-                      <span>{item.itemCount > 0 ? "Order created" : "Not analyzed yet"}</span>
-                    </div>
+                    <span className="grid h-10 w-10 place-items-center rounded-xl bg-indigo-50 text-indigo-700"><ShoppingBasket size={19} /></span>
+                    <h2 className="mt-4 truncate text-lg font-bold">{item.name}</h2>
+                    <p className="mt-1 text-sm text-slate-500">{item.itemCount} {item.itemCount === 1 ? "item" : "items"} on this store check</p>
                   </div>
-                  <ArrowRight size={17} className="mt-0.5 shrink-0 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-emerald-700" />
+                  <ArrowRight size={18} className="mt-1 shrink-0 text-slate-400 transition group-hover:translate-x-1 group-hover:text-indigo-700" />
                 </div>
-                <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
-                  <span className="text-[11px] text-slate-400">Created {new Date(item.createdAt).toLocaleDateString()}</span>
-                  <span className="text-xs font-semibold text-emerald-800">Open group</span>
+                <div className="mt-5 flex items-center justify-between border-t border-slate-100 pt-3">
+                  <span className="text-xs text-slate-400">Updated {new Date(item.createdAt).toLocaleDateString()}</span>
+                  <span className="text-xs font-bold text-indigo-700">Open store check</span>
                 </div>
               </button>
             ))}
           </div>
+        ) : search ? (
+          <div className="empty-state">
+            <h2 className="text-sm font-bold">No matching groups</h2>
+            <p className="mt-1 text-sm text-slate-500">Try a different group name.</p>
+          </div>
         ) : (
-          <div className="rounded-xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
-            <span className="mx-auto grid h-10 w-10 place-items-center rounded-xl bg-slate-100 text-slate-500"><ShoppingBasket size={20} /></span>
-            <h2 className="mt-3 text-sm font-semibold">No shopping groups yet</h2>
-            <p className="mt-1 text-sm text-slate-500">Create a group to start turning chat messages into an order.</p>
-            <button type="button" onClick={() => setShowCreate(true)} className="button-quiet mx-auto mt-4"><Plus size={15} /> Create your first group</button>
+          <div className="empty-state">
+            <span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-indigo-50 text-indigo-700"><ShoppingBasket size={22} /></span>
+            <h2 className="mt-4 text-base font-bold">Create your first shopping group</h2>
+            <p className="mx-auto mt-1 max-w-sm text-sm leading-6 text-slate-500">Add a group, paste a conversation, and build a store-ready list.</p>
+            <button type="button" onClick={onCreatePage} className="button-primary mx-auto mt-5"><Plus size={16} /> Create group</button>
           </div>
         )}
       </section>
+    </div>
+  );
+}
+
+function CreateGroupPage({
+  name,
+  loading,
+  onNameChange,
+  onCreate,
+  onCancel,
+}: {
+  name: string;
+  loading: boolean;
+  onNameChange: (name: string) => void;
+  onCreate: (event: React.FormEvent<HTMLFormElement>) => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="animate-in mx-auto max-w-2xl">
+      <button onClick={onCancel} className="mb-5 inline-flex items-center gap-2 text-sm font-semibold text-slate-500 hover:text-indigo-700">
+        <ArrowLeft size={16} /> Back to groups
+      </button>
+      <div className="create-panel">
+        <span className="grid h-12 w-12 place-items-center rounded-2xl bg-indigo-100 text-indigo-700"><Plus size={22} /></span>
+        <p className="eyebrow mt-6">New shopping group</p>
+        <h1 className="mt-2 text-3xl font-bold tracking-tight">Create a store check</h1>
+        <p className="mt-2 text-sm leading-6 text-slate-600">Use a clear name so everyone can identify the group later.</p>
+        <form onSubmit={onCreate} className="mt-7">
+          <label className="block text-sm font-bold text-slate-700" htmlFor="group-name">Group name</label>
+          <input
+            id="group-name"
+            value={name}
+            onChange={(event) => onNameChange(event.target.value)}
+            placeholder="e.g. Office supplies"
+            maxLength={120}
+            className="field mt-2"
+            required
+            autoFocus
+          />
+          <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+            <button type="button" onClick={onCancel} className="button-quiet justify-center">Cancel</button>
+            <button type="submit" disabled={loading || !name.trim()} className="button-primary min-w-40">
+              {loading ? <LoaderCircle className="animate-spin" size={16} /> : <Plus size={16} />}
+              {loading ? "Creating…" : "Create group"}
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   );
 }
@@ -419,7 +502,7 @@ function Workspace(props: WorkspaceProps) {
 
 function HowItWorks() {
   return (
-    <section aria-label="How BuyTogether works" className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
+    <section aria-label="How StocKar works" className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
       <div className="mb-3 flex items-center justify-between gap-3">
         <h2 className="text-sm font-semibold">How it works</h2>
         <span className="text-[11px] text-slate-500">From chat to shared order</span>
